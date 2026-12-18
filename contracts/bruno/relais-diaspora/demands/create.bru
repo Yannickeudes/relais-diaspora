@@ -1,0 +1,29 @@
+meta {
+  name: Publier une demande
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/api/v1/demands
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:json {
+  {
+    "type": "course",
+    "title": "Courses de la semaine",
+    "description": "Provisions pour la maisonnée à Lomé.",
+    "budget_max": 30000,
+    "city": "Lomé",
+    "payload": {
+      "items": [{ "name": "Riz", "quantity": 2 }],
+      "receipt_required": true
+    }
+  }
+}

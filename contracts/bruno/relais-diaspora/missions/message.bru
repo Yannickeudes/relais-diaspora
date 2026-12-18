@@ -1,0 +1,26 @@
+meta {
+  name: Envoyer un message (chat filtré)
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/api/v1/missions/1/messages
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:json {
+  {
+    "body": "Bonjour, la course est-elle toujours prévue demain ?"
+  }
+}
+
+docs {
+  Remplacer missions/1 par l'id réel. Un message avec coordonnées
+  (ex. "mon numéro est 90 12 34 56") doit être refusé en 422.
+}

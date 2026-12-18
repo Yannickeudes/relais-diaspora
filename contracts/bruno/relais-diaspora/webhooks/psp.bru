@@ -1,0 +1,29 @@
+meta {
+  name: Webhook PSP (signature requise)
+  type: http
+  seq: 6
+}
+
+post {
+  url: {{baseUrl}}/api/v1/webhooks/psp
+  body: json
+  auth: none
+}
+
+headers {
+  X-Signature: {{hmac}}
+  X-Timestamp: {{timestamp}}
+}
+
+body:json {
+  {
+    "event": "escrow.funded",
+    "event_id": "evt_demo_1",
+    "charge_reference": "psp_exemple"
+  }
+}
+
+docs {
+  En conditions réelles, X-Signature = HMAC_SHA256(timestamp + "." + body, PSP_WEBHOOK_SECRET)
+  et X-Timestamp à ±5 minutes. Un webhook non signé reçoit 401.
+}

@@ -1,0 +1,587 @@
+openapi: 3.0.3
+info:
+  title: Relais Diaspora API
+  version: 1.0.0
+  description: |
+    API de la PWA Relais Diaspora : demandes de services à distance,
+    suivi de missions, chat modéré, appels audio et paiement à double confirmation.
+    Aucun contact (email, téléphone) n'est jamais exposé par l'API.
+  contact:
+    name: Équipe Relais Diaspora
+servers:
+  - url: /api/v1
+    description: API v1
+
+tags:
+  - name: Auth
+  - name: Demandes
+  - name: Offres
+  - name: Missions
+  - name: Paiement
+  - name: Back-office
+  - name: Webhooks
+
+paths:
+  /auth/register:
+    post:
+      tags: [Auth]
+      summary: Inscription (client ou intervenant)
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [name, email, password, password_confirmation, role]
+              properties:
+                name: { type: string }
+                email: { type: string, format: email }
+                phone: { type: string }
+                password: { type: string, format: password }
+                password_confirmation: { type: string }
+                role: { type: string, enum: [client, intervenant] }
+                id_document: { type: string, format: binary }
+      responses:
+        '201': { description: Compte créé + jeton Sanctum }
+        '422': { description: Validation échouée }
+
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Connexion par mot de passe
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string }
+      responses:
+        '200': { description: Jeton émis }
+        '422': { description: Identifiants invalides }
+
+  /auth/otp/request:
+    post:
+      tags: [Auth]
+      summary: Demande un code OTP simulé
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string, format: email }
+      responses:
+        '200': { description: Code « envoyé » (simulé) }
+
+  /auth/otp/verify:
+    post:
+      tags: [Auth]
+      summary: Vérifie l'OTP et connecte
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, code]
+              properties:
+                email: { type: string, format: email }
+                code: { type: string, minLength: 6, maxLength: 6 }
+      responses:
+        '200': { description: Jeton émis }
+        '422': { description: Code invalide }
+
+  /auth/me:
+    get:
+      tags: [Auth]
+      summary: Profil courant
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Utilisateur courant (jamais email/téléphone d'autrui) }
+
+  /auth/logout:
+    post:
+      tags: [Auth]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Déconnecté }
+
+  /push/vapid:
+    get:
+      tags: [Push]
+      summary: Clé publique VAPID (Web Push, F15)
+      responses:
+        '200':
+          description: Clé publique VAPID au format base64url
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  public_key: { type: string, nullable: true }
+
+  /push/subscriptions:
+    post:
+      tags: [Push]
+      summary: Enregistrer une souscription Web Push
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [endpoint, keys]
+              properties:
+                endpoint: { type: string, maxLength: 768 }
+                keys:
+                  type: object
+                  required: [p256dh, auth]
+                  properties:
+                    p256dh: { type: string }
+                    auth: { type: string }
+      responses:
+        '201': { description: Souscription enregistrée }
+        '401': { description: Non authentifié }
+        '422': { description: Charge invalide }
+    delete:
+      tags: [Push]
+      summary: Supprimer une souscription Web Push
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [endpoint]
+              properties:
+                endpoint: { type: string }
+      responses:
+        '200': { description: Souscription supprimée }
+
+  /demands:
+    get:
+      tags: [Demandes]
+      summary: Liste des demandes ouvertes
+      parameters:
+        - in: query
+          name: type
+          schema: { type: string, enum: [course, service, maison, construction] }
+      responses:
+        '200': { description: Page de demandes }
+    post:
+      tags: [Demandes]
+      summary: Publier une demande (client)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [type, title, description]
+              properties:
+                type: { type: string, enum: [course, service, maison, construction] }
+                title: { type: string, maxLength: 160 }
+                description: { type: string, maxLength: 4000 }
+                budget_max: { type: integer, minimum: 0, description: FCFA }
+                city: { type: string }
+                deadline: { type: string, format: date }
+                payload:
+                  type: object
+                  description: Champs spécifiques au type (items, category, period, milestones…)
+      responses:
+        '201': { description: Demande publiée }
+        '422': { description: Validation ou modération échouée }
+
+  /demands/{id}:
+    get:
+      tags: [Demandes]
+      summary: Détail d'une demande (adresse maison masquée avant attribution)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      responses:
+        '200': { description: Demande + offres si propriétaire }
+    patch:
+      tags: [Demandes]
+      summary: Modifier sa demande (avant attribution)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      responses:
+        '200': { description: Mise à jour }
+    delete:
+      tags: [Demandes]
+      summary: Annuler sa demande
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      responses:
+        '200': { description: Annulée }
+
+  /demands/{id}/offers:
+    post:
+      tags: [Offres]
+      summary: Proposer une offre (intervenant validé)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [price]
+              properties:
+                price: { type: integer, minimum: 1, description: FCFA }
+                delay_days: { type: integer }
+                message: { type: string, maxLength: 2000 }
+      responses:
+        '201': { description: Offre créée }
+        '403': { description: Compte intervenant non validé }
+
+  /demands/{id}/offers/{offerId}/accept:
+    post:
+      tags: [Offres]
+      summary: Accepter une offre → crée la mission
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+        - in: path
+          name: offerId
+          required: true
+          schema: { type: integer }
+      responses:
+        '201': { description: Mission attribuée }
+
+  /missions/{id}:
+    get:
+      tags: [Missions]
+      summary: Détail de mission (participants uniquement)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      responses:
+        '200': { description: Mission + contrepartie (pseudonyme seul) }
+        '403': { description: Accès refusé }
+
+  /missions/{id}/steps:
+    get:
+      tags: [Missions]
+      summary: Étapes et preuves horodatées
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      responses:
+        '200': { description: Liste des étapes }
+    post:
+      tags: [Missions]
+      summary: Déclarer une étape (preuve photo, avancement)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [type]
+              properties:
+                type: { type: string, enum: [debut, preuve, en_route, livraison, compte_rendu, photo, annulation, jalon] }
+                note: { type: string }
+                photo: { type: string, format: binary }
+                occurred_at: { type: string, format: date-time }
+                amount: { type: integer, description: "Montant du jalon (FCFA) — jalons de paiement F16" }
+      responses:
+        '201': { description: Étape enregistrée, diffusée en temps réel }
+
+  /missions/{id}/messages:
+    get:
+      tags: [Missions]
+      summary: Historique du chat (filtré)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      responses:
+        '200': { description: Messages (auteur = pseudonyme) }
+    post:
+      tags: [Missions]
+      summary: Envoyer un message — détection de coordonnées avant diffusion
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [body]
+              properties:
+                body: { type: string, maxLength: 2000 }
+      responses:
+        '201': { description: Message publié (masqué si warn) }
+        '422': { description: Message bloqué — coordonnées interdites }
+
+  /missions/{id}/call-token:
+    get:
+      tags: [Missions]
+      summary: Jeton d'appel audio LiveKit (participants, TTL court)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      responses:
+        '200': { description: token, url, room, expires_in }
+
+  /missions/{id}/delivery-code:
+    post:
+      tags: [Missions]
+      summary: Générer le code de remise à usage unique (prestataire)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      responses:
+        '200': { description: Code en clair, affiché une seule fois }
+
+  /missions/{id}/payments:
+    post:
+      tags: [Paiement]
+      summary: Initier le paiement (client, idempotent via Idempotency-Key)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+        - in: header
+          name: Idempotency-Key
+          schema: { type: string }
+      responses:
+        '201': { description: Paiement initié }
+        '422': { description: Transition ou garde invalide }
+
+  /missions/{id}/payments/confirm:
+    post:
+      tags: [Paiement]
+      summary: Valider la remise avec le code → versement demandé
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string, minLength: 6, maxLength: 6 }
+      responses:
+        '200': { description: Versement envoyé }
+
+  /missions/{id}/payments/receipt:
+    post:
+      tags: [Paiement]
+      summary: Confirmer la réception des fonds (prestataire) → clôture
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      responses:
+        '200': { description: Paiement clôturé }
+
+  /missions/{id}/steps/{stepId}/release:
+    post:
+      tags: [Paiement]
+      summary: Libérer un jalon de paiement (client/responsable, F16)
+      description: >
+        Versement partiel depuis le séquestre pour une étape de chantier
+        facturée (`type: jalon` + `amount`). Le paiement global reste
+        « sequestre » jusqu'à la clôture ; le solde est versé à la
+        confirmation de remise. Le total des jalons ne peut pas dépasser
+        le montant du paiement.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+        - in: path
+          name: stepId
+          required: true
+          schema: { type: integer }
+      responses:
+        '201': { description: Jalon libéré (milestone libéré, PSP notifié) }
+        '422': { description: Jalon invalide, déjà traité ou dépasse le séquestre }
+
+  /missions/{id}/payments/dispute:
+    post:
+      tags: [Paiement]
+      summary: Ouvrir un litige
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, maxLength: 1000 }
+      responses:
+        '201': { description: Litige ouvert, transmis au responsable }
+
+  /admin/providers/pending:
+    get:
+      tags: [Back-office]
+      summary: Intervenants en attente de validation
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Liste }
+
+  /admin/providers/{id}/validate:
+    post:
+      tags: [Back-office]
+      summary: Valider un intervenant
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      responses:
+        '200': { description: Validé } 
+
+  /admin/alerts:
+    get:
+      tags: [Back-office]
+      summary: Alertes de modération
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: query
+          name: status
+          schema: { type: string, enum: [nouvelle, en_cours, resolue, toutes] }
+      responses:
+        '200': { description: Alertes paginées }
+
+  /admin/disputes:
+    get:
+      tags: [Back-office]
+      summary: Litiges de paiement
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Litiges paginés }
+
+  /admin/disputes/{id}/resolve:
+    post:
+      tags: [Back-office]
+      summary: Trancher un litige (versement ou remboursement, tracé)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action, note]
+              properties:
+                action: { type: string, enum: [release, refund] }
+                note: { type: string, maxLength: 1000 }
+      responses:
+        '200': { description: Décision appliquée et journalisée }
+
+  /webhooks/psp:
+    post:
+      tags: [Webhooks]
+      summary: Notification signée du PSP (HMAC + horodatage, idempotent)
+      parameters:
+        - in: header
+          name: X-Signature
+          required: true
+          schema: { type: string }
+        - in: header
+          name: X-Timestamp
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [event]
+              properties:
+                event: { type: string }
+                event_id: { type: string }
+                charge_reference: { type: string }
+                payment_id: { type: integer }
+      responses:
+        '200': { description: Événement traité }
+        '401': { description: Signature invalide }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: Sanctum token

@@ -1,0 +1,23 @@
+meta {
+  name: Initier le paiement
+  type: http
+  seq: 5
+}
+
+post {
+  url: {{baseUrl}}/api/v1/missions/1/payments
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+headers {
+  Idempotency-Key: {{uuid}}
+}
+
+docs {
+  Idempotent : rejouer la même clé ne crée pas de double effet.
+}
