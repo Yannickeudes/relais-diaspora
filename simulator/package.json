@@ -1,0 +1,10 @@
+{
+  "name": "relais-diaspora-psp-simulator",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Simulateur de prestataire de paiement (PSP) - aucun argent réel",
+  "scripts": {
+    "start": "node src/server.js"
+  }
+}
